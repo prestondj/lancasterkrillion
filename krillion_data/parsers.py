@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from .exceptions import MalformedQuestionError
-from .models import Category, TierEntry
+from .models import AnswerOption, Category, TierEntry
 
 
 class TierParser(Protocol):
@@ -11,23 +11,29 @@ class TierParser(Protocol):
         ...
 
 
-class KeyValueTierParser:
-    """Parses `Q: <prompt>` and `A: <ans1>|<ans2>` tier files."""
+class PipeDelimitedTierParser:
+    """Parses multi-line `<Primary>|<Alias1>|<Alias2>|` tier answer files."""
 
     def parse(self, raw_text: str, category: Category, source: str = "") -> TierEntry:
-        lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
-        if len(lines) < 2 or not lines[0].startswith("Q:") or not lines[1].startswith("A:"):
+        options: list[AnswerOption] = []
+
+        for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
+            line = raw_line.strip()
+            if not line or line.startswith("#") or line.startswith("Q:"):
+                continue
+            if line.startswith("A:"):
+                line = line[2:].strip()
+
+            aliases = tuple(part.strip() for part in line.split("|") if part.strip())
+            if not aliases:
+                raise MalformedQuestionError(
+                    f"Empty answer entry on line {line_no} of {source or category.filename}"
+                )
+            options.append(AnswerOption(canonical=aliases[0], aliases=aliases))
+
+        if not options:
             raise MalformedQuestionError(
-                f"Expected 'Q:' and 'A:' lines in {source or category.value}"
+                f"No answers found in {source or category.filename}"
             )
 
-        prompt = lines[0][2:].strip()
-        answers = tuple(
-            ans.strip() for ans in lines[1][2:].split("|") if ans.strip()
-        )
-        if not prompt or not answers:
-            raise MalformedQuestionError(
-                f"Empty prompt or answer list in {source or category.value}"
-            )
-
-        return TierEntry(category=category, prompt=prompt, answers=answers)
+        return TierEntry(category=category, answers=tuple(options))

@@ -12,3 +12,4 @@ sync.sh
 .env.*
 LICENSE
 .gitignore
+admin_scripts/

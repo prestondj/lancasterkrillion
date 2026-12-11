@@ -4,9 +4,9 @@ import datetime as dt
 import re
 from pathlib import Path
 
-from .exceptions import ChallengeNotFoundError, PathSecurityError
-from .models import Category, DailyChallenge, QuestionSet, TierClue, TierEntry
-from .parsers import KeyValueTierParser, TierParser
+from .exceptions import ChallengeNotFoundError, MalformedQuestionError, PathSecurityError
+from .models import Category, DailyChallenge, GuessResult, QuestionClue, QuestionSet, TierEntry
+from .parsers import PipeDelimitedTierParser, TierParser
 from .security import coerce_date, coerce_question_id, safe_resolve
 
 _QUESTION_DIR_RE = re.compile(r"^question([1-9]\d*)$")
@@ -24,7 +24,7 @@ class KrillionDataHandler:
         use_cache: bool = True,
     ) -> None:
         self._root = Path(root_dir).resolve()
-        self._parser: TierParser = parser or KeyValueTierParser()
+        self._parser: TierParser = parser or PipeDelimitedTierParser()
         self._required_categories = required_categories
         self._use_cache = use_cache
         self._cache: dict[dt.date, DailyChallenge] = {}
@@ -113,29 +113,39 @@ class KrillionDataHandler:
             raise ChallengeNotFoundError(str(exc)) from exc
 
     def get_clue(
-        self,
-        day: dt.date | str,
-        category: Category | str,
-        question: int | str = 1,
-    ) -> TierClue:
-        return self.get_question(day, question).get_clue(category)
+        self, day: dt.date | str, question: int | str = 1
+    ) -> QuestionClue:
+        return self.get_question(day, question).to_clue()
 
-    def check_answer(
-        self,
-        day: dt.date | str,
-        category: Category | str,
-        guess: str,
-        question: int | str = 1,
-    ) -> bool:
-        return self.get_question(day, question).check(category, guess)
+    def check_guess(
+        self, day: dt.date | str, guess: str, question: int | str = 1
+    ) -> GuessResult:
+        return self.get_question(day, question).evaluate_guess(guess)
 
     def _load_question(
         self, question_id: str, number: int, question_dir: Path
     ) -> QuestionSet:
+        prompt = self._load_prompt(question_dir)
         tiers: dict[Category, TierEntry] = {}
         for category in self._required_categories:
             tiers[category] = self._load_tier(question_dir, category)
-        return QuestionSet(question_id=question_id, number=number, tiers=tiers)
+        return QuestionSet(
+            question_id=question_id,
+            number=number,
+            prompt=prompt,
+            tiers=tiers,
+        )
+
+    def _load_prompt(self, question_dir: Path) -> str:
+        prompt_path = safe_resolve(question_dir, "question.txt")
+        if not prompt_path.is_file():
+            raise ChallengeNotFoundError(f"Missing question.txt in {question_dir.name}")
+        prompt = prompt_path.read_text(encoding="utf-8").strip()
+        if prompt.startswith("Q:"):
+            prompt = prompt[2:].strip()
+        if not prompt:
+            raise MalformedQuestionError(f"Empty prompt in {prompt_path}")
+        return prompt
 
     def _load_tier(self, question_dir: Path, category: Category) -> TierEntry:
         for filename in category.candidate_filenames:
@@ -144,6 +154,6 @@ class KrillionDataHandler:
                 raw = candidate.read_text(encoding="utf-8")
                 return self._parser.parse(raw, category, source=str(candidate))
 
-        raise AttributeError(
+        raise ChallengeNotFoundError(
             f"Missing {category.filename} in {question_dir.name}"
         )

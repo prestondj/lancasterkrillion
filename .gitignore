@@ -1,2 +1,11 @@
+.venv/
+.git/
+.backups/
+__pycache__/
+*.pyc
+passenger_wsgi.py
+tmp/
+stderr.log
+sync.sh
 .env
-.venv
+.env.*
